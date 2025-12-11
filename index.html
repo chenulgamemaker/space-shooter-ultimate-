@@ -1,0 +1,563 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Ultimate Space Shooter</title>
+    <style>
+        /* I. Presentation & User Interface */
+        body {
+            background-color: #111;
+            color: #fff;
+            font-family: 'Courier New', Courier, monospace; /* Retro feel */
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            margin: 0;
+            overflow: hidden;
+        }
+
+        #game-container {
+            position: relative;
+            border: 4px solid #00ff00; /* Green border as requested */
+            box-shadow: 0 0 20px #00ff00;
+            max-width: 800px;
+            width: 100%;
+            aspect-ratio: 3/4; /* Vertical shooter aspect ratio */
+        }
+
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+            background-color: #000;
+        }
+
+        /* UI Overlays */
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+        }
+
+        #hud {
+            background: rgba(0, 50, 0, 0.8);
+            padding: 10px;
+            display: flex;
+            justify-content: space-around;
+            font-weight: bold;
+            font-size: 14px;
+            border-bottom: 2px solid #00ff00;
+        }
+
+        .screen {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            text-align: center;
+            background: rgba(0, 0, 0, 0.9);
+            padding: 20px;
+            border: 2px solid #fff;
+            pointer-events: auto;
+            display: none; /* Hidden by default */
+        }
+
+        .screen h1 { margin-top: 0; color: #00ff00; }
+        button {
+            background: #00ff00;
+            color: #000;
+            border: none;
+            padding: 10px 20px;
+            font-size: 16px;
+            cursor: pointer;
+            font-family: inherit;
+            font-weight: bold;
+        }
+        button:hover { background: #fff; }
+
+        /* Mobile specific adjustments */
+        @media (max-width: 600px) {
+            #game-container { border-width: 2px; }
+            #hud { font-size: 10px; }
+        }
+    </style>
+</head>
+<body>
+
+    <div id="game-container">
+        <canvas id="gameCanvas" width="600" height="800"></canvas>
+        
+        <div id="ui-layer">
+            <div id="hud">
+                <span id="scoreDisplay">SCORE: 0</span>
+                <span id="killsDisplay">KILLS: 0</span>
+                <span id="healthDisplay">HP: ♥♥♥♥♥</span>
+                <span id="gunDisplay">GUN: Zapper</span>
+            </div>
+        </div>
+
+        <div id="startScreen" class="screen" style="display: block;">
+            <h1>ULTIMATE SPACE SHOOTER</h1>
+            <p>WASD / Arrows to Move</p>
+            <p>SPACE to Shoot</p>
+            <p>P to Pause</p>
+            <button onclick="startGame()">START MISSION</button>
+        </div>
+
+        <div id="gameOverScreen" class="screen">
+            <h1 style="color:red">GAME OVER</h1>
+            <p id="finalScore">Score: 0</p>
+            <button onclick="startGame()">RETRY</button>
+        </div>
+
+        <div id="victoryScreen" class="screen">
+            <h1 style="color:gold">VICTORY!</h1>
+            <p>Boss Defeated!</p>
+            <p id="winScore">Score: 0</p>
+            <button onclick="startGame()">PLAY AGAIN</button>
+        </div>
+        
+        <div id="pauseScreen" class="screen">
+            <h1>PAUSED</h1>
+            <button onclick="togglePause()">RESUME</button>
+        </div>
+    </div>
+
+<script>
+/**
+ * II. Core Game Loop and Logic
+ */
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+
+// Game State Variables
+let gameLoopId;
+let isPaused = false;
+let isGameOver = false;
+let score = 0;
+let kills = 0;
+let frameCount = 0;
+
+// Inputs
+const keys = { ArrowUp: false, ArrowDown: false, ArrowLeft: false, ArrowRight: false, w: false, a: false, s: false, d: false, " ": false };
+
+// Listeners
+window.addEventListener('keydown', (e) => {
+    if(keys.hasOwnProperty(e.key) || e.key === " ") keys[e.key] = true;
+    if(e.key === 'p' || e.key === 'P' || e.key === 'Escape') togglePause();
+});
+window.addEventListener('keyup', (e) => {
+    if(keys.hasOwnProperty(e.key) || e.key === " ") keys[e.key] = false;
+});
+
+// III. Mandatory Weapon Unlock System
+const weapons = [
+    { name: "Zapper", cooldown: 25, color: "yellow", width: 4, height: 10, speed: 10, damage: 1 },
+    { name: "Rocket", cooldown: 40, color: "orange", width: 8, height: 16, speed: 8, damage: 3 },
+    { name: "BigSpaceGun", cooldown: 15, color: "#00ffff", width: 6, height: 15, speed: 12, damage: 1 },
+    { name: "AutoCannon", cooldown: 6, color: "#ff00ff", width: 4, height: 8, speed: 15, damage: 1 }
+];
+
+// Entities
+let player;
+let bullets = [];
+let enemyBullets = [];
+let enemies = [];
+let particles = []; // For explosions
+let stars = []; // Background
+let boss = null;
+
+class Player {
+    constructor() {
+        this.w = 30;
+        this.h = 30;
+        this.x = canvas.width / 2 - this.w / 2;
+        this.y = canvas.height - 100;
+        this.speed = 5;
+        this.color = '#00ff00';
+        this.health = 5;
+        this.invulnTimer = 0;
+        this.gunIndex = 0;
+        this.shootTimer = 0;
+    }
+
+    update() {
+        // Movement
+        if ((keys.ArrowLeft || keys.a) && this.x > 0) this.x -= this.speed;
+        if ((keys.ArrowRight || keys.d) && this.x < canvas.width - this.w) this.x += this.speed;
+        if ((keys.ArrowUp || keys.w) && this.y > 0) this.y -= this.speed;
+        if ((keys.ArrowDown || keys.s) && this.y < canvas.height - this.h) this.y += this.speed;
+
+        // Shooting
+        if (this.shootTimer > 0) this.shootTimer--;
+        if (keys[" "] && this.shootTimer <= 0) {
+            this.shoot();
+        }
+
+        // Invulnerability
+        if (this.invulnTimer > 0) this.invulnTimer--;
+    }
+
+    shoot() {
+        const gun = weapons[this.gunIndex];
+        bullets.push(new Bullet(
+            this.x + this.w / 2 - gun.width / 2,
+            this.y,
+            gun.width, gun.height, gun.speed, gun.color, gun.damage, true
+        ));
+        this.shootTimer = gun.cooldown;
+    }
+
+    draw() {
+        if (this.invulnTimer > 0 && Math.floor(Date.now() / 100) % 2 === 0) return; // Flicker effect
+        
+        // Simple Pixel Ship Art
+        ctx.fillStyle = this.color;
+        // Draw Main Body
+        ctx.fillRect(this.x, this.y + 10, this.w, this.h - 10); 
+        // Draw Cockpit
+        ctx.fillRect(this.x + 10, this.y, 10, 10);
+        // Draw Engines
+        ctx.fillStyle = 'orange';
+        ctx.fillRect(this.x + 5, this.y + this.h, 5, 5);
+        ctx.fillRect(this.x + 20, this.y + this.h, 5, 5);
+    }
+
+    takeDamage() {
+        if (this.invulnTimer > 0) return;
+        this.health--;
+        this.invulnTimer = 60; // 1 second at 60fps
+        createExplosion(this.x + this.w/2, this.y + this.h/2, 'red');
+        updateHUD();
+        
+        if (this.health <= 0) endGame(false);
+    }
+}
+
+class Bullet {
+    constructor(x, y, w, h, speed, color, damage, isPlayer) {
+        this.x = x; this.y = y; this.w = w; this.h = h;
+        this.speed = speed; this.color = color;
+        this.damage = damage;
+        this.isPlayer = isPlayer;
+        this.markedForDeletion = false;
+    }
+
+    update() {
+        this.y += this.isPlayer ? -this.speed : this.speed;
+        if (this.y < -50 || this.y > canvas.height + 50) this.markedForDeletion = true;
+    }
+
+    draw() {
+        ctx.fillStyle = this.color;
+        ctx.fillRect(this.x, this.y, this.w, this.h);
+    }
+}
+
+class Enemy {
+    constructor(type) {
+        this.type = type; // 0: Fighter, 1: Frigate, 2: Dreadnought
+        this.w = 30 + (type * 15);
+        this.h = 30 + (type * 10);
+        this.x = Math.random() * (canvas.width - this.w);
+        this.y = -50;
+        this.speed = 3 - (type * 0.5);
+        this.health = 2 + (type * 3);
+        this.color = type === 0 ? 'red' : (type === 1 ? 'purple' : 'gray');
+        this.markedForDeletion = false;
+        this.shootTimer = Math.random() * 100;
+    }
+
+    update() {
+        this.y += this.speed;
+        
+        // IV. Combat: Reaching bottom triggers Game Over
+        if (this.y > canvas.height) {
+            endGame(false); 
+        }
+
+        // Enemy Shooting
+        if (this.shootTimer > 0) this.shootTimer--;
+        else {
+            if (Math.random() > 0.5) {
+               enemyBullets.push(new Bullet(this.x + this.w/2 - 3, this.y + this.h, 6, 12, 5, 'white', 1, false)); 
+            }
+            this.shootTimer = 100 + Math.random() * 100;
+        }
+    }
+
+    draw() {
+        ctx.fillStyle = this.color;
+        ctx.fillRect(this.x, this.y, this.w, this.h);
+        // Eyes
+        ctx.fillStyle = '#000';
+        ctx.fillRect(this.x + 5, this.y + 10, 5, 5);
+        ctx.fillRect(this.x + this.w - 10, this.y + 10, 5, 5);
+    }
+}
+
+class Boss {
+    constructor() {
+        this.w = 100;
+        this.h = 80;
+        this.x = canvas.width / 2 - 50;
+        this.y = 50;
+        this.hp = 150;
+        this.maxHp = 150;
+        this.dx = 2; // Horizontal movement
+        this.shootTimer = 0;
+    }
+
+    update() {
+        this.x += this.dx;
+        // Bounce off walls
+        if (this.x <= 0 || this.x + this.w >= canvas.width) this.dx *= -1;
+
+        // Rapid fire logic
+        this.shootTimer++;
+        if (this.shootTimer > 20) {
+            enemyBullets.push(new Bullet(this.x + this.w/2 - 10, this.y + this.h, 20, 20, 7, 'red', 1, false));
+            this.shootTimer = 0;
+        }
+    }
+
+    draw() {
+        // Boss Body
+        ctx.fillStyle = '#8B0000';
+        ctx.fillRect(this.x, this.y, this.w, this.h);
+        // Health Bar
+        ctx.fillStyle = 'red';
+        ctx.fillRect(this.x, this.y - 15, this.w, 10);
+        ctx.fillStyle = 'green';
+        ctx.fillRect(this.x, this.y - 15, this.w * (this.hp / this.maxHp), 10);
+    }
+}
+
+class Particle {
+    constructor(x, y, color) {
+        this.x = x; this.y = y;
+        this.size = Math.random() * 5 + 2;
+        this.speedX = (Math.random() - 0.5) * 8;
+        this.speedY = (Math.random() - 0.5) * 8;
+        this.color = color;
+        this.life = 1.0; // Opacity
+    }
+    update() {
+        this.x += this.speedX;
+        this.y += this.speedY;
+        this.life -= 0.05;
+    }
+    draw() {
+        ctx.globalAlpha = Math.max(0, this.life);
+        ctx.fillStyle = this.color;
+        ctx.fillRect(this.x, this.y, this.size, this.size);
+        ctx.globalAlpha = 1.0;
+    }
+}
+
+// Helpers
+function createExplosion(x, y, color) {
+    for(let i=0; i<15; i++) {
+        particles.push(new Particle(x, y, color));
+    }
+}
+
+function initStars() {
+    for(let i=0; i<50; i++) {
+        stars.push({
+            x: Math.random() * canvas.width,
+            y: Math.random() * canvas.height,
+            size: Math.random() * 2 + 1,
+            speed: Math.random() * 3 + 1
+        });
+    }
+}
+
+// Game Control Functions
+function startGame() {
+    player = new Player();
+    score = 0;
+    kills = 0;
+    bullets = [];
+    enemyBullets = [];
+    enemies = [];
+    particles = [];
+    boss = null;
+    isGameOver = false;
+    isPaused = false;
+    
+    // Hide screens
+    document.querySelectorAll('.screen').forEach(s => s.style.display = 'none');
+    
+    updateHUD();
+    initStars();
+    
+    if (gameLoopId) cancelAnimationFrame(gameLoopId);
+    gameLoop(0);
+}
+
+function togglePause() {
+    if (isGameOver) return;
+    isPaused = !isPaused;
+    document.getElementById('pauseScreen').style.display = isPaused ? 'block' : 'none';
+    if (!isPaused) gameLoop(0);
+}
+
+function updateGunUnlock() {
+    // III. Unlock Logic
+    let newIndex = 0;
+    if (kills >= 15) newIndex = 3;
+    else if (kills >= 10) newIndex = 2;
+    else if (kills >= 5) newIndex = 1;
+    
+    // Auto-equip
+    if (newIndex !== player.gunIndex) {
+        player.gunIndex = newIndex;
+        // Optional visual flair for upgrade could go here
+    }
+}
+
+function updateHUD() {
+    document.getElementById('scoreDisplay').innerText = `SCORE: ${score}`;
+    document.getElementById('killsDisplay').innerText = `KILLS: ${kills}`;
+    document.getElementById('gunDisplay').innerText = `GUN: ${weapons[player.gunIndex].name}`;
+    
+    let hearts = "";
+    for(let i=0; i<player.health; i++) hearts += "♥";
+    document.getElementById('healthDisplay').innerText = `HP: ${hearts}`;
+}
+
+function endGame(victory) {
+    isGameOver = true;
+    if (victory) {
+        document.getElementById('victoryScreen').style.display = 'block';
+        document.getElementById('winScore').innerText = "Final Score: " + score;
+    } else {
+        document.getElementById('gameOverScreen').style.display = 'block';
+        document.getElementById('finalScore').innerText = "Final Score: " + score;
+    }
+}
+
+// MAIN LOOP
+function gameLoop(timestamp) {
+    if (isPaused || isGameOver) return;
+    
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    // 1. Draw Background
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    stars.forEach(star => {
+        star.y += star.speed;
+        if(star.y > canvas.height) star.y = 0;
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(star.x, star.y, star.size, star.size);
+    });
+
+    // 2. Logic Updates & Spawning
+    player.update();
+    
+    // V. Boss Logic
+    if (score >= 500) {
+        if (!boss) {
+            boss = new Boss();
+            enemies = []; // Clear small enemies
+        }
+        boss.update();
+        boss.draw();
+        
+        // Boss Collision (Player Bullets hitting Boss)
+        bullets.forEach(b => {
+            if (b.x < boss.x + boss.w && b.x + b.w > boss.x &&
+                b.y < boss.y + boss.h && b.y + b.h > boss.y) {
+                    boss.hp -= b.damage;
+                    b.markedForDeletion = true;
+                    createExplosion(b.x, b.y, 'orange');
+                    if (boss.hp <= 0) endGame(true);
+            }
+        });
+    } else {
+        // Normal Spawning
+        if (frameCount % 60 === 0 && Math.random() > 0.3) {
+            const type = Math.random() > 0.8 ? 2 : (Math.random() > 0.5 ? 1 : 0);
+            enemies.push(new Enemy(type));
+        }
+    }
+
+    // 3. Entity Updates
+    updateGunUnlock();
+    updateHUD();
+
+    // Player Bullets
+    bullets.forEach((b, index) => {
+        b.update();
+        b.draw();
+        if (b.markedForDeletion) bullets.splice(index, 1);
+    });
+    
+    // Enemy Bullets
+    enemyBullets.forEach((b, index) => {
+        b.update();
+        b.draw();
+        
+        // Collision with Player
+        if (b.x < player.x + player.w && b.x + b.w > player.x &&
+            b.y < player.y + player.h && b.y + b.h > player.y) {
+            player.takeDamage();
+            b.markedForDeletion = true;
+        }
+        
+        if (b.markedForDeletion) enemyBullets.splice(index, 1);
+    });
+
+    // Enemies
+    enemies.forEach((e, eIndex) => {
+        e.update();
+        e.draw();
+
+        // Collision: Player Bullet vs Enemy
+        bullets.forEach((b, bIndex) => {
+            if (!b.markedForDeletion && 
+                b.x < e.x + e.w && b.x + b.w > e.x &&
+                b.y < e.y + e.h && b.y + b.h > e.y) {
+                
+                e.health -= b.damage;
+                b.markedForDeletion = true;
+                
+                if (e.health <= 0) {
+                    e.markedForDeletion = true;
+                    score += (e.type + 1) * 10;
+                    kills++;
+                    createExplosion(e.x + e.w/2, e.y + e.h/2, e.color);
+                }
+            }
+        });
+
+        if (e.markedForDeletion) enemies.splice(eIndex, 1);
+    });
+
+    player.draw();
+
+    // Particles
+    particles.forEach((p, index) => {
+        p.update();
+        p.draw();
+        if (p.life <= 0) particles.splice(index, 1);
+    });
+
+    frameCount++;
+    gameLoopId = requestAnimationFrame(gameLoop);
+}
+
+</script>
+</body>
+</html>
